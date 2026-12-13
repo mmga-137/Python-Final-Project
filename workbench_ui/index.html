@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图文检索实验台 · OpenCLIP</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header><div class="shell masthead"><span class="wordmark"><i></i> 图文检索实验台</span><span class="model">NumPy OpenCLIP · ViT-B/32</span></div></header>
+<main class="shell">
+  <section class="intro">
+    <h1>换一种描述，<br class="small-screen">结果会变吗？</h1>
+    <p>在同一批 10 对课程图文上比较排名与余弦相似度。</p>
+  </section>
+  <nav aria-label="实验选择">
+    <button type="button" data-mode="text" aria-pressed="true">文字改写对照</button>
+    <button type="button" data-mode="image" aria-pressed="false">图片变化对照</button>
+  </nav>
+  <div id="text-panel">
+    <form id="text-form" class="controls">
+      <div class="inputs">
+        <label><span class="tag a">A</span> 描述 A<textarea name="a" maxlength="300" rows="2" required>a car</textarea></label>
+        <label><span class="tag b">B</span> 描述 B<textarea name="b" maxlength="300" rows="2" required>a red sports car at an auto show</textarea></label>
+      </div>
+      <div class="actions">
+        <label>Top-K <select name="top_k"><option>3</option><option selected>5</option><option>10</option></select></label>
+        <button type="submit" class="primary">比较两组排名</button>
+      </div>
+    </form>
+    <p id="text-status" class="status" role="status"></p>
+    <div id="text-output"></div>
+  </div>
+  <div id="image-panel" hidden>
+    <form id="image-form" class="controls">
+      <div class="inputs">
+        <label>原始图片<select name="id" id="gallery-select" required></select></label>
+        <label>Top-K <select name="top_k"><option selected>3</option><option>5</option><option>10</option></select></label>
+      </div>
+      <div class="actions"><button type="submit" class="primary">比较原图、灰度和裁剪</button></div>
+    </form>
+    <p id="image-status" class="status" role="status"></p>
+    <div id="image-output"></div>
+  </div>
+</main>
+</body>
+</html>

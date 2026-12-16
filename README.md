@@ -82,6 +82,31 @@ Get-FileHash -Algorithm SHA256 openclip.npz
 
 课程附件根目录的 `data.csv` 含 20,000 条来源记录。可用相同的 `tar` 命令提取 `Python_Final_Project/data.csv`。`--full-gallery` 还需要课程目录中的 `datasets/sources.csv`、已恢复的原图和 `openclip_teacher/runs/current/gallery.npz`。本次附件提供的是十组样例验证所需的文件。
 
+## 如何跟着一次查询读代码
+
+| 想弄懂的问题 | 从哪里开始读 |
+| --- | --- |
+| 一句话怎么找到图片？ | [workbench.py](workbench.py) 的 `text_scores` → [clip.py](clip.py) 的 `encode_text` 和 `similarity`。一张图一行，查询一句话就得到一列分数。 |
+| 图片怎样变成一个向量？ | [image_encoder.py](image_encoder.py) 先看 `ImageEncoder.__call__`，再看 `embed` 和 `patchify`。每张图的第 0 行是 CLS，后 49 行对应图块。 |
+| 一个注意力头算什么？ | 同一文件的 `MultiHeadAttention.__call__`。Q 与 K 决定每个位置的权重，再按权重汇总 V。 |
+| 为什么文本不能也取第 0 行？ | [text_encoder.py](text_encoder.py) 的 `TextEncoder.__call__`。因果注意力只允许看当前和之前的位置，程序取第一个 EOT 处的整句表示。 |
+| 图 72 怎样反查新闻？ | [workbench.py](workbench.py) 的 `captions` 取图像矩阵的第 72 行，与文本矩阵比较，返回一行分数。 |
+| 滑块为何不用再次编码？ | [workbench.py](workbench.py) 的 `search` 返回两组分数，[app.js](workbench_ui/app.js) 的 `renderRanking` 只重新加权和排序。 |
+
+### 怎样读 NumPy 的三个下标
+
+假设 `x` 的形状是 `[2, 50, 768]`，三个轴依次表示图片、位置、特征。
+`x[:, 0, :]` 中第一个冒号选中两张图，数字 0 选中每张图的 CLS，最后一个冒号保留全部 768 个特征。
+项目里把这一步展开为循环，结果形状是 `[2, 768]`。
+
+```python
+cls_vectors = []
+for image_tokens in x:
+    cls_vector = image_tokens[0]
+    cls_vectors.append(cls_vector)
+cls_batch = np.stack(cls_vectors, axis=0)
+```
+
 ## 代码结构
 
 | 文件 | 功能 |

@@ -1,56 +1,65 @@
+"""文本编码器。B 表示句子数量，每句包含 77 个位置，每个位置有 512 个特征。"""
+
 import numpy as np
+
 from image_encoder import LayerNorm, TransformerBlock
 
 
 class TextEncoder:
     def __init__(self, weights):
-        self.embedding = weights['token_embedding.weight'] # [49408,512]
-        self.position = weights['positional_embedding']    # [77,512]
+        self.embedding = weights['token_embedding.weight']
+        self.position = weights['positional_embedding']
         self.blocks = []
         for layer in range(12):
             prefix = 'transformer.resblocks.' + str(layer)
-            self.blocks.append(TransformerBlock(weights, prefix, 8))
+            block = TransformerBlock(weights, prefix, heads=8)
+            self.blocks.append(block)
+
         self.post_norm = LayerNorm(weights['ln_final.weight'], weights['ln_final.bias'])
-        self.projection = weights['text_projection']       # [512,512]
+        self.projection = weights['text_projection']
 
     def embed(self, tokens):
-        """Provided: Look up word vectors and add the learned positions."""
-        # Step 1: Gather one 512-feature vector per token; [B,77,512].
+        """课程提供的查表与位置编码，将 [B, 77] 转成 [B, 77, 512]。"""
+        # tokens 里的每个整数是词表的行号，查表得到对应的 512 维向量。
         words = self.embedding[tokens]
-
-        # Step 2: Add positions by broadcasting over the batch axis.
         return words + self.position
 
     def __call__(self, tokens):
-        """TODO-07: Pool the EOT text token and return unit vectors; [B,512]."""
-        # Step 1: Look up word vectors and add positions; [B,77,512]. (provided)
-        x = self.embed(tokens)
+        """TODO-07 用每句的第一个结束标记 EOT 提取整句表示。"""
+        encoded_tokens = self.embed(tokens)
 
-        # Step 2: Run all 12 Transformer layers, hiding future tokens. [TODO-07]
-        # This actual OpenCLIP tower uses causal attention without a padding mask.
+        # causal=True 让每个位置只能看到自己与之前的位置。
+        # 因此句末的 EOT 可以利用整句话，而不会读到后面的补零。
         for block in self.blocks:
-            x = block(x, causal=True)
+            encoded_tokens = block(encoded_tokens, causal=True)
 
-        # Step 3: Apply feature normalization to all output tokens; [B,77,512]. (provided)
-        x = self.post_norm(x)
+        encoded_tokens = self.post_norm(encoded_tokens)
 
-        # Step 4: Locate the first EOT=49407 token for each sample; [B]. [TODO-07]
-        # EOT is the largest token ID; a basic loop also handles EOT inside user text.
-        eot_indices = [row.tolist().index(49407) for row in tokens]
+        # 每句话长短不同，不能固定取第 77 个位置。
+        # 例如 a blue car 的编号以 [49406, 320, 1746, 1615, 49407] 开头。
+        # list.index 返回第一个匹配的下标，这里是 4（从 0 开始）。
+        eot_id = 49407
+        eot_positions = []
+        for sentence_ids in tokens:
+            token_ids = sentence_ids.tolist()
+            eot_position = token_ids.index(eot_id)
+            eot_positions.append(eot_position)
 
-        # Step 5: Slice one EOT vector per sample, then stack; [B,512]. [TODO-07]
-        pooled = np.stack([x[index, position] for index, position in enumerate(eot_indices)])
+        # 先选出一整句的 77 行，再从中取出 EOT 所在的那一行。
+        sentence_vectors = []
+        for sentence_index, eot_position in enumerate(eot_positions):
+            sentence_tokens = encoded_tokens[sentence_index]
+            eot_vector = sentence_tokens[eot_position]
+            sentence_vectors.append(eot_vector)
 
-        # Step 6: Project pooled vectors into the shared space; [B,512]. [TODO-07]
-        # text_projection is [in,out]; do NOT transpose it.
-        output = pooled @ self.projection
+        # 按原来的句子顺序堆叠成 [B, 512]，再投影到与图像共用的特征空间。
+        pooled_vectors = np.stack(sentence_vectors, axis=0)
+        text_features = pooled_vectors @ self.projection
 
-        # Step 7: Sum squared features, then take sqrt for row lengths; [B,1]. (provided)
-        squared = output * output
-        lengths = np.sqrt(squared.sum(axis=-1, keepdims=True))
-
-        # Step 8: Clamp lengths below 1e-12 with boolean indexing. (provided)
-        lengths[lengths < 1e-12] = 1e-12
-
-        # Step 9: Divide each vector by its length using broadcasting; [B,512]. (provided)
-        return output / lengths
+        # 每行除以自身长度。先限制最小分母，避免除零。
+        squared_features = text_features * text_features
+        squared_lengths = squared_features.sum(axis=1, keepdims=True)
+        lengths = np.sqrt(squared_lengths)
+        too_small = lengths < 1e-12
+        lengths[too_small] = 1e-12
+        return text_features / lengths

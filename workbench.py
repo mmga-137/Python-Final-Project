@@ -51,35 +51,82 @@ class Experiments:
         ]
 
     def ranking(self, scores):
-        return [
-            {"id": int(index) + 1, "score": float(scores[index]), "rank": rank}
-            for rank, index in enumerate(self.model.rank(scores), start=1)
-        ]
+        """把模型返回的数组下标转换成网页使用的图片编号和排名。"""
+        ordered_indices = self.model.rank(scores)
+        matches = []
+        for rank, index in enumerate(ordered_indices, start=1):
+            # 数组从 0 开始，图库编号从 1 开始。例如下标 71 对应图 72。
+            match = {
+                "id": int(index) + 1,
+                "score": float(scores[index]),
+                "rank": rank,
+            }
+            matches.append(match)
+        return matches
 
     @lru_cache(maxsize=1)
     def text_scores(self, query):
-        return self.model.similarity(self.images, self.model.encode_text(query))[:, 0].tolist()
+        """文搜图。只编码新输入的句子，图库中的图像向量已经算好。"""
+        text_vector = self.model.encode_text(query)
+        score_matrix = self.model.similarity(self.images, text_vector)
+
+        # 一句话对应一列。每张图只取这一行的第 0 个分数，交给前端排序。
+        scores = []
+        for image_row in score_matrix:
+            scores.append(float(image_row[0]))
+        return scores
 
     def captions(self, record_id):
-        image = self.images[record_id - 1:record_id]
-        return {"matches": self.ranking(self.model.similarity(image, self.texts)[0])}
+        """图搜文。取出一张图的向量，与所有新闻文本比较。"""
+        index = record_id - 1
+        # 切片包含起点，不包含终点。图 72 对应 [71:72]，保留一行。
+        # 直接取 self.images[71] 只得到一维数组，不能保留 [1, 512] 的形状。
+        image_batch = self.images[index:index + 1]
+        score_matrix = self.model.similarity(image_batch, self.texts)
+        text_scores = score_matrix[0]
+        matches = self.ranking(text_scores)
+        return {"matches": matches}
 
     def search(self, query, reference):
-        # Keep the two cosine scores separate for instant re-ranking in the browser.
-        by_text = self.text_scores(query) if query else None
+        """先各自打分，再由浏览器按滑块权重重新排序。"""
+        by_text = None
+        if query:
+            by_text = self.text_scores(query)
+
         by_image = None
         if reference is not None:
-            by_image = (self.images @ self.images[reference - 1]).tolist()
-        return {"candidates": [
-            {"id": i + 1, "text": by_text[i] if by_text else None,
-             "image": by_image[i] if by_image else None}
-            for i in range(len(self.records)) if i + 1 != reference
-        ]}
+            reference_index = reference - 1
+            reference_vector = self.images[reference_index]
+            image_scores = self.images @ reference_vector
+            by_image = image_scores.tolist()
+
+        candidates = []
+        for index in range(len(self.records)):
+            record_id = index + 1
+            if record_id == reference:
+                # 搜相似图片时，排除参考图本身。
+                continue
+
+            candidate = {"id": record_id, "text": None, "image": None}
+            if by_text is not None:
+                candidate["text"] = by_text[index]
+            if by_image is not None:
+                candidate["image"] = by_image[index]
+            candidates.append(candidate)
+
+        return {"candidates": candidates}
 
     def compare_text(self, left, right, top_k):
         query = self.model.encode_text([left, right])
         scores = self.model.similarity(self.images, query)
-        a, b = [self.ranking(scores[:, column]) for column in range(2)]
+        # 每行对应一张图片，两列分别来自左、右两条描述。
+        left_scores = []
+        right_scores = []
+        for row in scores:
+            left_scores.append(row[0])
+            right_scores.append(row[1])
+        a = self.ranking(left_scores)
+        b = self.ranking(right_scores)
         b_by_id = {row["id"]: row for row in b}
         changes = [
             {"id": row["id"], "rank_a": row["rank"], "rank_b": b_by_id[row["id"]]["rank"],

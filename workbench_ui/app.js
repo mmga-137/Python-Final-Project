@@ -496,10 +496,18 @@ function updateWeights() {
 }
 
 function renderRanking() {
-  const w = effectiveWeight() / 100;
-  const ranking = lastSearch.candidates.map(row => ({
-    id: row.id, value: (1 - w) * (row.text ?? 0) + w * (row.image ?? 0)
-  })).sort((a, b) => b.value - a.value);
+  // 滑块给出图片权重的百分数。两种相似度已由 Python 算好，拖动时只需重排。
+  const imageWeight = effectiveWeight() / 100;
+  const textWeight = 1 - imageWeight;
+  const ranking = [];
+  for (const candidate of lastSearch.candidates) {
+    // 单独使用文字或图片时，另一项没有分数，在加权和中按 0 处理。
+    const textScore = candidate.text ?? 0;
+    const imageScore = candidate.image ?? 0;
+    const score = textWeight * textScore + imageWeight * imageScore;
+    ranking.push({id: candidate.id, value: score});
+  }
+  ranking.sort((first, second) => second.value - first.value);
   const output = $("#search-output");
   paginate($("#search-pages"), ranking, (rows, start) => {
     const order = rows.map(({id, value}, i) => {
@@ -512,8 +520,14 @@ function renderRanking() {
     syncBookmarks();
   });
   $("#total").textContent = ranking.length + " 张";
-  $("#search-status").textContent = w === 0 ? "按文字相似度排序" :
-    w === 1 ? "按图片相似度排序" : "按图文加权分数排序";
+  const status = $("#search-status");
+  if (imageWeight === 0) {
+    status.textContent = "按文字相似度排序";
+  } else if (imageWeight === 1) {
+    status.textContent = "按图片相似度排序";
+  } else {
+    status.textContent = "按图文加权分数排序";
+  }
 }
 
 function currentSearch() {

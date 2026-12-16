@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>遮住一格，第一名会变吗？</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f9f7ee;color:#173b35;font-family:"Microsoft YaHei",sans-serif}
+main{width:min(1100px,92vw);margin:0 auto;padding:clamp(18px,4vh,54px) 0}
+header,footer,.line,.buttons{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{font-size:15px;padding-bottom:12px;border-bottom:1px solid #b7c7bf;color:#41645b}
+h1{font-size:clamp(27px,3.55vw,54px);margin:.45em 0 .55em;letter-spacing:-.025em}
+article{display:grid;grid-template-columns:min(42vw,57vh,476px) 1fr;gap:6%;align-items:center}
+figure{margin:0}
+#grid{width:100%;aspect-ratio:1;display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:repeat(7,1fr);background-size:cover}
+button{cursor:pointer;border:1px solid #a0b3a8;padding:10px 16px;color:inherit;background:none;font:inherit;border-radius:5px}
+button:hover,button:focus-visible{outline:3px solid #d99b50;outline-offset:1px}
+#grid button{border-radius:0;padding:0;border:1px solid #ffffff65;color:#fff;font-weight:bold;font-size:22px}
+#grid button:hover,#grid button:focus-visible{outline-offset:-3px;background-color:#ffffff35}
+#grid .flip{background:#ab391edb}
+#grid [aria-pressed=true]{background:#7b7568;outline:3px solid #ffe282;outline-offset:-3px}
+figcaption,footer{font-size:15px;color:#496059;line-height:1.6}
+figcaption{margin-top:8px}
+.buttons{justify-content:flex-start}
+.buttons [aria-pressed=true],#step{background:#103f38;color:#fff;border-color:#103f38}
+#step{font-weight:bold;font-size:18px;padding:13px 18px}
+#state{font-size:19px;color:#52645c;margin:1.1em 0 .15em}
+h2{font-size:clamp(26px,2.65vw,42px);margin:.2em 0 .4em}
+.line{font-size:clamp(17px,1.7vw,24px);font-variant-numeric:tabular-nums;border-bottom:1px solid #c6d0c7;padding:12px 0}
+#gap{font-size:21px;margin:17px 0 26px;font-weight:bold}
+#summary{font-size:18px;margin-top:14px;line-height:1.6}
+footer{margin-top:22px;padding-top:12px;border-top:1px solid #b7c7bf}
+details{margin:12px 0;font-size:15px;color:#38584e}
+summary{cursor:pointer}
+details li{line-height:1.5;margin:.6em 0}
+@media(max-width:760px){article{display:block}figure{max-width:420px;margin:0 auto 18px}button{padding:9px 13px}header,footer,figcaption{font-size:13px}}
+</style>
+<main>
+<header><strong>NumPy OpenCLIP</strong><span>图 10　油画修复师　/　10 条候选文本</span></header>
+<h1>遮住一格，第一名会变吗？</h1>
+<article>
+<figure><div id="grid" role="group" aria-label="点击任一格，单独遮住这块区域"></div>
+<figcaption>模型输入为 224 × 224 像素。点选一格遮住 32 × 32 像素，再点同一格可还原。</figcaption></figure>
+<section>
+<div class="buttons"><button id="color">彩色</button><button id="gray">灰度</button><button id="clear">取消遮挡</button></div>
+<div aria-live="polite"><p id="state"></p><h2 id="winner"></h2>
+<div id="scores"></div><p id="gap"></p></div>
+<div class="buttons"><button id="step"></button><button id="all">显示全部变更位置</button></div>
+<div id="summary" hidden></div>
+</section>
+</article>
+<footer><span>按 → 逐步演示，按 R 复位</span><span>本机 NumPy 预计算结果，分数为余弦相似度</span></footer>
+<details><summary>查看全部候选英文原文与分数</summary><ol id="full"></ol></details>
+</main>
+<script>
+"use strict";
+const data=/*EXPERIMENT_DATA*/null;
+const el=id=>document.getElementById(id);
+const labels={10:"油画修复",9:"米开朗基罗画展"};
+let mode="color", selected=-1, reveal=false;
+function show(nextMode,index=-1,all=false){
+  mode=nextMode; selected=index; reveal=all;
+  const group=data[mode], result=index<0?group.baseline:group.cells[index];
+  el("grid").style.backgroundImage="url("+data.previews[mode]+")";
+  for(const name of ["color","gray"]) el(name).setAttribute("aria-pressed",mode===name);
+  [...el("grid").children].forEach((button,i)=>{
+    const flip=all && group.cells[i].winner!==group.baseline.winner;
+    button.classList.toggle("flip",flip);
+    button.textContent=flip?"×":"";
+    button.setAttribute("aria-pressed",i===selected);
+    button.setAttribute("aria-label",button.title+(flip?"，第一名改变":""));
+  });
+  const order=result.scores.map((score,i)=>({id:i+1,score})).sort((a,b)=>b.score-a.score);
+  const changed=result.winner!==group.baseline.winner;
+  el("state").textContent=(mode==="color"?"彩色图":"灰度图")+"　"+(index<0?"未遮挡":"遮住"+el("grid").children[index].title);
+  el("winner").textContent=(changed?"第一名变为":"第一名是")+labels[result.winner];
+  el("winner").style.color=changed?"#ad4223":"#103f38";
+  el("scores").replaceChildren();
+  el("full").replaceChildren();
+  order.forEach(({id,score},i)=>{
+    if(i<2){
+      const row=document.createElement("div"), name=document.createElement("span"), val=document.createElement("strong");
+      row.className="line";
+      name.textContent="第 "+(i+1)+" 名　"+(labels[id]||"文本 "+id);
+      val.textContent=score.toFixed(4);
+      row.append(name,val); el("scores").append(row);
+    }
+    const li=document.createElement("li");
+    li.textContent=score.toFixed(4)+"　文本 "+id+"　"+data.candidates[id-1];
+    el("full").append(li);
+  });
+  el("gap").textContent="第一名领先 "+(order[0].score-order[1].score).toFixed(4);
+  el("step").textContent=all?"重新演示":mode==="color"?"转成灰度图":selected===15?"查看 49 个位置":"遮住第 3 行第 2 列";
+  el("all").textContent=all?"隐藏变更位置":"显示全部变更位置";
+  el("summary").hidden=!all;
+  el("summary").textContent="逐格单独遮挡后，彩色图有 "+data.color.changes+" 格改变第一名，灰度图有 "+data.gray.changes+" 格。图中 × 标出当前版本会改变第一名的位置。";
+}
+
+for(let i=0;i<data.grid**2;i++){
+  const b=document.createElement("button");
+  b.title="第 "+(Math.floor(i/data.grid)+1)+" 行第 "+(i%data.grid+1)+" 列";
+  b.onclick=()=>show(mode,selected===i?-1:i);
+  el("grid").append(b);
+}
+function step(){
+  if(reveal) show("color");
+  else if(mode==="color") show("gray");
+  else if(selected===15) show(mode,-1,true);
+  else show("gray",15);
+}
+el("gray").onclick=()=>show("gray",selected,reveal);
+el("color").onclick=()=>show("color",selected,reveal);
+el("clear").onclick=()=>show(mode);
+el("all").onclick=()=>show(mode,-1,!reveal);
+el("step").onclick=step;
+document.addEventListener("keydown",e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
+  if(e.key==="ArrowRight"){e.preventDefault();step()}
+  if(e.key.toLowerCase()==="r")show("color");
+});
+show("color");
+</script>
+</html>

@@ -1,13 +1,15 @@
-"""Local interactive experiments using the course NumPy OpenCLIP model."""
+"""Local image search and comparisons using the course NumPy OpenCLIP model."""
 import argparse
 import base64
-from functools import partial
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from functools import lru_cache, partial
+from http.client import HTTPConnection, HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
 import os
 from pathlib import Path
 import time
+import webbrowser
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 
@@ -19,11 +21,21 @@ from clip import CLIP
 ROOT = Path(__file__).resolve().parent
 GALLERY = ROOT / "demo_data"
 ASSETS = ROOT / "workbench_ui"
+INDEX = ROOT / "lens_gallery" / "index.npz"
 
 
 class Experiments:
     def __init__(self):
         self.model = CLIP()
+        if INDEX.is_file():
+            with np.load(INDEX, allow_pickle=False) as cache:
+                self.records = json.loads(str(cache["records"]))
+                self.images, self.texts = cache["images"], cache["texts"]
+            self.paths = [ROOT / row["image"] for row in self.records]
+            if (len(self.paths) != 500 or self.images.shape != (500, 512)
+                    or self.texts.shape != (500, 512) or not all(p.is_file() for p in self.paths)):
+                raise ValueError("Incomplete Lens gallery. Run python tools/build_gallery.py")
+            return
         data = json.loads((GALLERY / "cases.json").read_text(encoding="utf-8"))
         self.records = data["gallery"]
         self.paths = [GALLERY / row["image"] for row in self.records]
@@ -34,7 +46,7 @@ class Experiments:
     def gallery(self):
         return [
             {"id": index, "image": f"/images/{index}", "headline": row["headline"],
-             "caption": row["caption"]}
+             "caption": row["caption"], "category": row.get("category", "样例")}
             for index, row in enumerate(self.records, start=1)
         ]
 
@@ -43,6 +55,26 @@ class Experiments:
             {"id": int(index) + 1, "score": float(scores[index]), "rank": rank}
             for rank, index in enumerate(self.model.rank(scores), start=1)
         ]
+
+    @lru_cache(maxsize=1)
+    def text_scores(self, query):
+        return self.model.similarity(self.images, self.model.encode_text(query))[:, 0].tolist()
+
+    def captions(self, record_id):
+        image = self.images[record_id - 1:record_id]
+        return {"matches": self.ranking(self.model.similarity(image, self.texts)[0])}
+
+    def search(self, query, reference):
+        # Keep the two cosine scores separate for instant re-ranking in the browser.
+        by_text = self.text_scores(query) if query else None
+        by_image = None
+        if reference is not None:
+            by_image = (self.images @ self.images[reference - 1]).tolist()
+        return {"candidates": [
+            {"id": i + 1, "text": by_text[i] if by_text else None,
+             "image": by_image[i] if by_image else None}
+            for i in range(len(self.records)) if i + 1 != reference
+        ]}
 
     def compare_text(self, left, right, top_k):
         query = self.model.encode_text([left, right])
@@ -84,6 +116,9 @@ class Experiments:
 
 
 class Handler(BaseHTTPRequestHandler):
+    # Browsers can pre-open connections without sending a request.
+    timeout = 15
+
     def __init__(self, *args, experiments, **kwargs):
         self.experiments = experiments
         super().__init__(*args, **kwargs)
@@ -101,6 +136,9 @@ class Handler(BaseHTTPRequestHandler):
                           "application/json; charset=utf-8", status)
 
     def do_GET(self):
+        if self.path == "/api/ready":
+            self.send_json({"app": "Lens", "ready": True})
+            return
         if self.path == "/api/gallery":
             self.send_json(self.experiments.gallery())
             return
@@ -108,19 +146,23 @@ class Handler(BaseHTTPRequestHandler):
             "/": ("index.html", "text/html; charset=utf-8"),
             "/style.css": ("style.css", "text/css; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+            "/vendor/motion.js": ("vendor/motion.js", "text/javascript; charset=utf-8"),
+            "/vendor/motion.LICENSE.txt": ("vendor/motion.LICENSE.txt", "text/plain; charset=utf-8"),
         }
         if self.path in static_files:
             filename, content_type = static_files[self.path]
             self.send_content((ASSETS / filename).read_bytes(), content_type)
             return
-        for index, path in enumerate(self.experiments.paths, start=1):
-            if self.path == f"/images/{index}":
-                self.send_content(path.read_bytes(), "image/jpeg")
+        prefix, _, number = self.path.rpartition("/")
+        if prefix == "/images" and number.isdecimal() and len(number) <= 3:
+            index = int(number) - 1
+            if 0 <= index < len(self.experiments.paths):
+                self.send_content(self.experiments.paths[index].read_bytes(), "image/jpeg")
                 return
         self.send_error(404)
 
     def do_POST(self):
-        if self.path not in ("/api/compare-text", "/api/compare-image"):
+        if self.path not in ("/api/search", "/api/captions", "/api/compare-text", "/api/compare-image"):
             self.send_error(404)
             return
         start = time.perf_counter()
@@ -132,10 +174,20 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("输入格式无效。")
             count = len(self.experiments.records)
-            top_k = data.get("top_k")
-            if type(top_k) is not int or not 1 <= top_k <= count:
-                raise ValueError(f"Top-K 必须在 1 到 {count} 之间。")
-            if self.path == "/api/compare-text":
+            if self.path.startswith("/api/compare-"):
+                top_k = data.get("top_k")
+                if type(top_k) is not int or not 1 <= top_k <= count:
+                    raise ValueError(f"Top-K 必须在 1 到 {count} 之间。")
+            if self.path == "/api/search":
+                query, reference = data.get("query", ""), data.get("reference")
+                if not isinstance(query, str) or len(query) > 300:
+                    raise ValueError("请输入不超过 300 个字符的描述。")
+                if reference is not None and (type(reference) is not int or not 1 <= reference <= count):
+                    raise ValueError("请选择图库中的参考图。")
+                if not query.strip() and reference is None:
+                    raise ValueError("请输入描述或选择一张参考图。")
+                result = self.experiments.search(query.strip(), reference)
+            elif self.path == "/api/compare-text":
                 left, right = data.get("a"), data.get("b")
                 if any(not isinstance(value, str) or not 1 <= len(value.strip()) <= 300
                        for value in (left, right)):
@@ -145,7 +197,10 @@ class Handler(BaseHTTPRequestHandler):
                 record_id = data.get("id")
                 if type(record_id) is not int or not 1 <= record_id <= count:
                     raise ValueError("请选择图库中的图片。")
-                result = self.experiments.compare_image(record_id, top_k)
+                if self.path == "/api/captions":
+                    result = self.experiments.captions(record_id)
+                else:
+                    result = self.experiments.compare_image(record_id, top_k)
         except (ValueError, UnicodeError) as error:
             self.send_json({"error": str(error)}, 400)
             return
@@ -153,16 +208,37 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(result)
 
 
+def already_running(port):
+    connection = HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        connection.request("GET", "/api/ready")
+        response = connection.getresponse()
+        return response.status == 200 and json.loads(response.read(512)) == {"app": "Lens", "ready": True}
+    except (OSError, HTTPException, ValueError):
+        return False
+    finally:
+        connection.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--open", action="store_true", help="Open Lens in the default browser")
     args = parser.parse_args()
+    if args.open and already_running(args.port):
+        webbrowser.open(f"http://127.0.0.1:{args.port}/")
+        return
     if not (ROOT / "openclip.npz").is_file():
         parser.error("Missing openclip.npz. See README for the checkpoint extraction command.")
-    print("Loading the NumPy model and encoding the 10 gallery pairs...", flush=True)
-    handler = partial(Handler, experiments=Experiments())
-    with HTTPServer(("127.0.0.1", args.port), handler) as server:
-        print(f"Open http://127.0.0.1:{server.server_port}/", flush=True)
+    print("Loading the NumPy model and gallery...", flush=True)
+    experiments = Experiments()
+    print(f"Loaded {len(experiments.records)} gallery pairs.", flush=True)
+    handler = partial(Handler, experiments=experiments)
+    with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        print(f"Open {url}", flush=True)
+        if args.open:
+            webbrowser.open(url)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

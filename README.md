@@ -95,17 +95,14 @@ Get-FileHash -Algorithm SHA256 openclip.npz
 
 ### 怎样读 NumPy 的三个下标
 
-假设 `x` 的形状是 `[2, 50, 768]`，三个轴依次表示图片、位置、特征。
-`x[:, 0, :]` 中第一个冒号选中两张图，数字 0 选中每张图的 CLS，最后一个冒号保留全部 768 个特征。
-项目里把这一步展开为循环，结果形状是 `[2, 768]`。
-
 ```python
-cls_vectors = []
-for image_tokens in x:
-    cls_vector = image_tokens[0]
-    cls_vectors.append(cls_vector)
-cls_batch = np.stack(cls_vectors, axis=0)
+# 三个下标依次表示：所有图片、第 0 个位置（CLS）、全部特征。
+cls = x[:, 0, :]
 ```
+
+假设 `x` 的形状是 `[2, 50, 768]`，每张图的第 0 行是 CLS，后 49 行是图块。
+两个冒号保留图片轴和特征轴，中间的整数只选一个位置，所以结果是 `[2, 768]`。
+如果改成 `x[:, 1, :]`，形状不变，但取到的是第一个图块的特征。
 
 ## 代码结构
 

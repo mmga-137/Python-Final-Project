@@ -198,23 +198,17 @@ class ImageEncoder:
 
     def __call__(self, images):
         """TODO-06 输入一批预处理好的图片，输出每张图的 512 维单位向量。"""
-        tokens = self.embed(images)
-        encoded_tokens = self.pre_norm(tokens)
+        x = self.embed(images)
+        x = self.pre_norm(x)
 
-        # 依次经过 12 层。每层都更新 CLS 和图块的内容，形状保持 [B, 50, 768]。
+        # 每层都更新 CLS 和图块的内容，形状保持 [图片数, 50 个位置, 768 个特征]。
         for block in self.blocks:
-            encoded_tokens = block(encoded_tokens)
+            x = block(x)
 
-        # 每次循环处理一张图。image_tokens 有 50 行、768 列。
-        # 第 0 行是 CLS，已经汇集了图块信息。取整行就能得到全部 768 个特征。
-        cls_vectors = []
-        for image_tokens in encoded_tokens:
-            cls_vector = image_tokens[0]
-            cls_vectors.append(cls_vector)
-
-        # 沿第 0 轴把各张图的向量叠成 [B, 768]，即使只有一张也保留批次轴。
-        cls_batch = np.stack(cls_vectors, axis=0)
-        normalized_cls = self.post_norm(cls_batch)
+        # 三个下标依次表示：所有图片、第 0 个位置（CLS）、全部特征。
+        # 每张图只取一个 CLS，形状从 [B, 50, 768] 变为 [B, 768]。
+        cls = x[:, 0, :]
+        normalized_cls = self.post_norm(cls)
 
         # visual.proj 已按 [768, 512] 存放，直接右乘即可。
         image_features = normalized_cls @ self.projection

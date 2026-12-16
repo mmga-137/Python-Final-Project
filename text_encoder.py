@@ -39,21 +39,13 @@ class TextEncoder:
         # 例如 a blue car 的编号以 [49406, 320, 1746, 1615, 49407] 开头。
         # list.index 返回第一个匹配的下标，这里是 4（从 0 开始）。
         eot_id = 49407
-        eot_positions = []
-        for sentence_ids in tokens:
-            token_ids = sentence_ids.tolist()
-            eot_position = token_ids.index(eot_id)
-            eot_positions.append(eot_position)
+        eot_positions = [row.tolist().index(eot_id) for row in tokens]
 
-        # 先选出一整句的 77 行，再从中取出 EOT 所在的那一行。
-        sentence_vectors = []
-        for sentence_index, eot_position in enumerate(eot_positions):
-            sentence_tokens = encoded_tokens[sentence_index]
-            eot_vector = sentence_tokens[eot_position]
-            sentence_vectors.append(eot_vector)
-
-        # 按原来的句子顺序堆叠成 [B, 512]，再投影到与图像共用的特征空间。
-        pooled_vectors = np.stack(sentence_vectors, axis=0)
+        # 每句的 EOT 位置可能不同。第 i 句取第 pos 行，保留全部 512 个特征。
+        # np.stack 按句子顺序把这些向量叠成 [B, 512]。
+        pooled_vectors = np.stack([
+            encoded_tokens[i, pos] for i, pos in enumerate(eot_positions)
+        ])
         text_features = pooled_vectors @ self.projection
 
         # 每行除以自身长度。先限制最小分母，避免除零。

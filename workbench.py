@@ -70,11 +70,8 @@ class Experiments:
         text_vector = self.model.encode_text(query)
         score_matrix = self.model.similarity(self.images, text_vector)
 
-        # 一句话对应一列。每张图只取这一行的第 0 个分数，交给前端排序。
-        scores = []
-        for image_row in score_matrix:
-            scores.append(float(image_row[0]))
-        return scores
+        # 一句话对应一列。冒号保留所有图片，0 取唯一的文本列。
+        return score_matrix[:, 0].tolist()
 
     def captions(self, record_id):
         """图搜文。取出一张图的向量，与所有新闻文本比较。"""
@@ -120,13 +117,8 @@ class Experiments:
         query = self.model.encode_text([left, right])
         scores = self.model.similarity(self.images, query)
         # 每行对应一张图片，两列分别来自左、右两条描述。
-        left_scores = []
-        right_scores = []
-        for row in scores:
-            left_scores.append(row[0])
-            right_scores.append(row[1])
-        a = self.ranking(left_scores)
-        b = self.ranking(right_scores)
+        a = self.ranking(scores[:, 0])
+        b = self.ranking(scores[:, 1])
         b_by_id = {row["id"]: row for row in b}
         changes = [
             {"id": row["id"], "rank_a": row["rank"], "rank_b": b_by_id[row["id"]]["rank"],

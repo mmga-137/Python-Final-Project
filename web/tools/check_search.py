@@ -1,4 +1,4 @@
-"""Optional browser checks. Start workbench.py first, then use the same --port."""
+"""Optional browser checks. Start python -m web.workbench first, then use the same --port."""
 import argparse
 from contextlib import ExitStack
 import socket

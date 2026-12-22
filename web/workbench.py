@@ -18,9 +18,10 @@ from PIL import Image, ImageOps
 
 from clip import CLIP
 
-ROOT = Path(__file__).resolve().parent
+WEB = Path(__file__).resolve().parent
+ROOT = WEB.parent
 GALLERY = ROOT / "demo_data"
-ASSETS = ROOT / "workbench_ui"
+ASSETS = WEB / "workbench_ui"
 INDEX = ROOT / "lens_gallery" / "index.npz"
 
 
@@ -34,7 +35,7 @@ class Experiments:
             self.paths = [ROOT / row["image"] for row in self.records]
             if (len(self.paths) != 500 or self.images.shape != (500, 512)
                     or self.texts.shape != (500, 512) or not all(p.is_file() for p in self.paths)):
-                raise ValueError("Incomplete Lens gallery. Run python tools/build_gallery.py")
+                raise ValueError("Incomplete Lens gallery. Run python web/tools/build_gallery.py")
             return
         data = json.loads((GALLERY / "cases.json").read_text(encoding="utf-8"))
         self.records = data["gallery"]

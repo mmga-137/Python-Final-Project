@@ -15,7 +15,7 @@ os.environ["OPENBLAS_NUM_THREADS"] = "1"
 import numpy as np
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from clip import CLIP
 
@@ -52,7 +52,7 @@ def restore(item):
 
 
 def records():
-    manifest = json.loads((DEMO / "lens500.json").read_text(encoding="utf-8"))
+    manifest = json.loads((ROOT / "web" / "lens500.json").read_text(encoding="utf-8"))
     original = json.loads((DEMO / "cases.json").read_text(encoding="utf-8"))["gallery"]
     result = [dict(row, image="demo_data/" + row["image"], category=category)
               for row, category in zip(original, manifest["original_categories"])]

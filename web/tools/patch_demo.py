@@ -14,7 +14,7 @@ import numpy as np
 import PIL
 from PIL import Image, ImageOps
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from clip import CLIP
 from preprocess_image import PreprocessImage
@@ -88,7 +88,7 @@ def export_demo(folder, results, previews):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "patch-results.json").write_text(
         json.dumps(results, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf-8")
-    template = (ROOT / "workbench_ui/patch_demo.html").read_text(encoding="utf-8")
+    template = (ROOT / "web/workbench_ui/patch_demo.html").read_text(encoding="utf-8")
     data = json.dumps(dict(results, previews=previews), ensure_ascii=False, allow_nan=False)
     page = template.replace("/*EXPERIMENT_DATA*/null", data.replace("<", r"\u003c"))
     (folder / "patch-demo.html").write_text(page, encoding="utf-8")
@@ -96,6 +96,6 @@ def export_demo(folder, results, previews):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "results/patch-demo")
+    parser.add_argument("--output", type=Path, default=ROOT / "web/results/patch-demo")
     args = parser.parse_args()
     export_demo(args.output, *run())
